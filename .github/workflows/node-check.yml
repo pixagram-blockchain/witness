@@ -39,7 +39,7 @@ jobs:
 
       - name: Start the node
         run: |
-          grep -n 'image: [^/]*/pixagram:' docker-compose.yml
+          echo "The node's image: $(docker compose config --format json | jq -r '.services.pixagram.image')"
           docker compose pull pixagram
           docker compose up -d pixagram
           docker compose ps
@@ -71,8 +71,10 @@ jobs:
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
           node="http://$ip:7777"
 
-          # the version the compose file pins (whichever Docker Hub account it names), a mainnet build
-          want=$(sed -n 's|^ *image: [^/]*/pixagram:\(.*\)$|\1|p' docker-compose.yml)
+          # the version the compose file pins, a mainnet build: the tag of the image of the service
+          # `pixagram`, whatever the image is called on Docker Hub
+          image=$(docker compose config --format json | jq -r '.services.pixagram.image')
+          want=${image##*:}
           rpc "$node" database_api.get_version '{}' | tee version.json; echo
           test "$(jq -r .result.blockchain_version version.json)" = "$want"
           test "$(jq -r .result.node_type version.json)" = mainnet
@@ -96,7 +98,7 @@ jobs:
           echo "blocks $first to $last in a minute"
           test $((last - first)) -ge 10
           test "$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")" = 0
-          echo "Node $want: block $num is $id, as on the public node; $((last - first)) blocks in the next minute." >> "$GITHUB_STEP_SUMMARY"
+          echo "$image: block $num is $id, as on the public node; $((last - first)) blocks in the next minute." >> "$GITHUB_STEP_SUMMARY"
 
       - name: The node's log
         if: always()
