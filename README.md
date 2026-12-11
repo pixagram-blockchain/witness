@@ -328,13 +328,15 @@ block log stay where they are and are not touched.
 
 ```bash
 git pull                                   # pixarex/pixacore:1.31.1, and the service's new name
+docker compose pull pixacore               # the old node keeps producing while the image downloads
 docker compose down --remove-orphans       # stops the node under its old name, and the price feed
-docker compose pull pixacore
 HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
 docker compose up -d                       # the node and the price feed
 ```
 
-The replay takes about a minute on two cores (2.8 million blocks in December 2026).
+The replay takes about a minute on two cores (2.8 million blocks in December 2026), so the
+witness is away for about two minutes. If the pull fails, stop there: the old node is still
+running, and nothing has changed.
 
 If `docker compose up -d` says that port 2001 is already allocated, the old container is still
 running: `docker compose down --remove-orphans` was skipped. The old node goes on producing
