@@ -86,6 +86,7 @@ jobs:
 
       - name: Upgrade it to the pull request
         run: |
+          set -o pipefail
           bash "$RUNNER_TEMP/node-check.sh" describe | tee before.txt
           old=$(sed -n 's/^service .*, container \([^,]*\), image .*$/\1/p' before.txt)
           git checkout -q "$HEAD_SHA"                      # the operator's `git pull`
