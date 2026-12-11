@@ -15,9 +15,12 @@ services:
     networks:
       - backend
 
-  pixagram:
+  # The node. The service and its image are named after the node's repository,
+  # pixagram-blockchain/pixacore. Its data directory keeps the name ./pixagram:
+  # it holds your config.ini with the signing key, and the block log.
+  pixacore:
     image: pixarex/pixacore:1.31.1
-    container_name: witness_pixagram_container
+    container_name: witness_pixacore_container
 
     depends_on:
       init_permissions:
@@ -27,7 +30,7 @@ services:
       - /bin/bash
       - -lc
       # HIVED_EXTRA_ARGS lets you pass one-off flags without editing this file,
-      # e.g. HIVED_EXTRA_ARGS=--replay-blockchain docker compose up -d pixagram
+      # e.g. HIVED_EXTRA_ARGS=--replay-blockchain docker compose up -d pixacore
       - ulimit -n 1048576; exec /home/hived/docker_entrypoint.sh /home/hived/bin/hived ${HIVED_EXTRA_ARGS:-}
 
     ports:
@@ -76,11 +79,11 @@ services:
     image: pixarex/bigmac-feed:v1.3.0
     container_name: witness_bigmac_feed
     depends_on:
-      pixagram:
+      pixacore:
         condition: service_started
     command:
       - --witness=${WITNESS_ACCOUNT}
-      - --rpc=http://pixagram:7777
+      - --rpc=http://pixacore:7777
       - --interval=1h
     environment:
       - WITNESS_WIF=${WITNESS_WIF}

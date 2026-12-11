@@ -186,7 +186,7 @@ in-memory cache. A witness answers no history queries.
 
 ```bash
 docker compose up -d
-docker compose logs -f pixagram
+docker compose logs -f pixacore
 ```
 
 The node syncs from the seed over P2P, then follows live blocks. Once it is
@@ -246,7 +246,7 @@ curl -s -X POST https://api.pixagram.com -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","method":"condenser_api.get_witness_by_account","params":["your-account"],"id":1}'
 
 # is your node keeping up?
-docker compose logs --tail=50 pixagram | grep -E "Generated block|Syncing|entering live mode"
+docker compose logs --tail=50 pixacore | grep -E "Generated block|Syncing|entering live mode"
 
 # would it still produce after a restart? both lines must be present and uncommented
 grep -E '^(witness|private-key) =' pixagram/config.ini
@@ -261,7 +261,7 @@ producing when scheduled.
 
 | Path | Purpose |
 |---|---|
-| `docker-compose.yml` | `pixagram` (hived, `pixarex/pixacore:1.31.1`) |
+| `docker-compose.yml` | `pixacore` (hived, `pixarex/pixacore:1.31.1`) |
 | `pixagram/config.ini` | hived config — witness plus the two APIs the feed needs |
 | `.env` | `WITNESS_ACCOUNT` and `WITNESS_WIF` for the feed (git-ignored) |
 | `pixagram/` | mounted as the datadir; holds `blockchain/`, `p2p/` after first run |
@@ -270,8 +270,8 @@ producing when scheduled.
 
 ```bash
 docker compose ps                    # status
-docker compose logs -f pixagram      # follow logs
-docker compose restart pixagram      # after a config edit
+docker compose logs -f pixacore      # follow logs
+docker compose restart pixacore      # after a config edit
 docker compose down                  # stop
 ```
 
@@ -291,7 +291,7 @@ Everything else under `blockchain/` is derived state and is rebuilt by a replay:
 ```bash
 docker compose down
 rm -f pixagram/blockchain/shared_memory.bin
-HIVED_EXTRA_ARGS=--replay-blockchain docker compose up -d pixagram
+HIVED_EXTRA_ARGS=--replay-blockchain docker compose up -d pixacore
 # once it logs "entering live mode":
 docker compose up -d
 ```
@@ -310,24 +310,35 @@ version.
 1.31.1 is 1.31.0 with a build fix: 1.31.0 has no Docker image, because its image did not
 build. Both vote for the same hardfork.
 
-From this release the node's image is `pixarex/pixacore`: it is named after its repository,
-[pixagram-blockchain/pixacore](https://github.com/pixagram-blockchain/pixacore), and it is under
-`pixarex` on Docker Hub, as the price feed's image already is. The images up to 1.30.1 were
-published as `pixadock/pixagram`. The `git pull` below brings the new name with the new tag. The
-service is still called `pixagram`, so the commands do not change.
+From this release the node is named after its repository,
+[pixagram-blockchain/pixacore](https://github.com/pixagram-blockchain/pixacore): its image is
+`pixarex/pixacore` (under `pixarex` on Docker Hub, as the price feed's image already is; the
+images up to 1.30.1 were `pixadock/pixagram`), its service in `docker-compose.yml` is `pixacore`
+and its container is `witness_pixacore_container`.
 
-The upgrade is the usual pull and one-off replay:
+Two things change for you:
+
+- the commands say `pixacore` where they said `pixagram`
+  (`docker compose logs -f pixacore`, `docker compose restart pixacore`);
+- this upgrade stops the node with `docker compose down --remove-orphans`, because the old
+  service is no longer in the file and `docker compose stop pixagram` would not find it.
+
+The data directory is still `pixagram/`: your `config.ini` with the signing key, `.env` and the
+block log stay where they are and are not touched.
 
 ```bash
-git pull                                   # picks up pixarex/pixacore:1.31.1 in docker-compose.yml
-docker compose pull pixagram
-docker compose stop pixagram
-HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
-docker compose up -d pixagram
+git pull                                   # pixarex/pixacore:1.31.1, and the service's new name
+docker compose down --remove-orphans       # stops the node under its old name, and the price feed
+docker compose pull pixacore
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+docker compose up -d                       # the node and the price feed
 ```
 
 The replay takes about a minute on two cores (2.8 million blocks in December 2026).
-`config.ini`, `.env` and `block_log` are untouched.
+
+If `docker compose up -d` says that port 2001 is already allocated, the old container is still
+running: `docker compose down --remove-orphans` was skipped. The old node goes on producing
+until you run it.
 
 After your next block, check what your witness reports:
 
@@ -347,10 +358,10 @@ The upgrade is the usual pull and one-off replay:
 
 ```bash
 git pull                                   # picks up the 1.30.1 tag in docker-compose.yml
-docker compose pull pixagram
-docker compose stop pixagram
-HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
-docker compose up -d pixagram
+docker compose pull pixacore
+docker compose stop pixacore
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+docker compose up -d pixacore
 ```
 
 ## Upgrading to 1.30.0 (hardfork 30)
@@ -361,10 +372,10 @@ to move to 1.30.0. The upgrade is the same pull and one-off replay as for 1.29.0
 
 ```bash
 git pull                                   # picks up the 1.30.0 tag in docker-compose.yml
-docker compose pull pixagram
-docker compose stop pixagram
-HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
-docker compose up -d pixagram
+docker compose pull pixacore
+docker compose stop pixacore
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+docker compose up -d pixacore
 ```
 
 Two HF30 rules matter when you register a new witness. It is scheduled only once it holds
@@ -385,10 +396,10 @@ of the local `block_log`:
 
 ```bash
 git pull                                   # picks up the 1.29.0 tag in docker-compose.yml
-docker compose pull pixagram
-docker compose stop pixagram
-HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
-docker compose up -d pixagram
+docker compose pull pixacore
+docker compose stop pixacore
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixacore
+docker compose up -d pixacore
 ```
 
 The one-off container rebuilds the state from `block_log` (about 20 seconds for the
@@ -403,7 +414,7 @@ Big Mac. Witnesses are expected to publish one, and a stale feed counts against
 you.
 
 It broadcasts through your own node over the compose network
-(`--rpc=http://pixagram:7777`), which is the reason `database_api` and
+(`--rpc=http://pixacore:7777`), which is the reason `database_api` and
 `network_broadcast_api` are loaded. Your signed transaction never passes
 through a third party.
 
