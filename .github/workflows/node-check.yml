@@ -1,0 +1,103 @@
+# Starts the node of this setup the way a witness operator does and checks it against the chain:
+#
+#   - the image the compose file pins is pulled and started with the repository's config.ini;
+#   - the node syncs the whole chain from the seed node, validating every block;
+#   - it then reports the version the compose file pins, holds the same block as the public node at
+#     the same height, and keeps following the head.
+#
+# No witness account and no key are set, so the node validates and does not produce. The price feed
+# is not started: it needs an account's active key.
+name: Node check
+
+on:
+  pull_request:
+    paths:
+      - docker-compose.yml
+      - pixagram/**
+      - .github/workflows/node-check.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_NODE: https://api.pixagram.com
+  CONTAINER: witness_pixagram_container
+
+jobs:
+  node:
+    name: The node syncs and follows the chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out the setup
+        uses: actions/checkout@v4
+
+      - name: Start the node
+        run: |
+          grep -n 'image: pixadock/pixagram' docker-compose.yml
+          docker compose pull pixagram
+          docker compose up -d pixagram
+          docker compose ps
+
+      - name: Wait until it follows the head of the chain
+        run: |
+          rpc() { curl -s -m 20 -X POST "$1" -H 'Content-Type: application/json' \
+                    -d "{\"jsonrpc\":\"2.0\",\"method\":\"$2\",\"params\":$3,\"id\":1}"; }
+          head_of() { rpc "$1" condenser_api.get_dynamic_global_properties '[]' | jq -r '.result.head_block_number // 0' 2>/dev/null || echo 0; }
+          started=$(date +%s)
+          synced=no
+          for _ in $(seq 1 480); do                      # two hours at most
+            restarts=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
+            if [ "$restarts" != 0 ]; then echo "The node stopped and was restarted $restarts time(s)."; exit 1; fi
+            ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
+            mine=$(head_of "http://$ip:7777"); mine=${mine:-0}
+            theirs=$(head_of "$PUBLIC_NODE"); theirs=${theirs:-0}
+            echo "$(date -u +%T)  node $mine  chain $theirs"
+            if [ "$theirs" -gt 0 ] && [ "$mine" -ge $((theirs - 3)) ]; then synced=yes; break; fi
+            sleep 15
+          done
+          [ "$synced" = yes ] || { echo "The node did not catch up."; exit 1; }
+          echo "Caught up in $(( ($(date +%s) - started) / 60 )) minutes." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the version, the chain and that it keeps following
+        run: |
+          rpc() { curl -s -m 20 -X POST "$1" -H 'Content-Type: application/json' \
+                    -d "{\"jsonrpc\":\"2.0\",\"method\":\"$2\",\"params\":$3,\"id\":1}"; }
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
+          node="http://$ip:7777"
+
+          # the version the compose file pins, a mainnet build
+          want=$(sed -n 's|^ *image: pixadock/pixagram:\(.*\)$|\1|p' docker-compose.yml)
+          rpc "$node" database_api.get_version '{}' | tee version.json; echo
+          test "$(jq -r .result.blockchain_version version.json)" = "$want"
+          test "$(jq -r .result.node_type version.json)" = mainnet
+
+          # the same block as the public node at the same height
+          same=no
+          for _ in $(seq 1 10); do
+            rpc "$node" database_api.get_dynamic_global_properties '{}' > mine.json
+            num=$(jq -r .result.head_block_number mine.json); id=$(jq -r .result.head_block_id mine.json)
+            sleep 6                                        # let the public node have that block for sure
+            theirs=$(rpc "$PUBLIC_NODE" block_api.get_block "{\"block_num\":$num}" | jq -r '.result.block.block_id // empty')
+            echo "block $num: node $id, public node ${theirs:-none}"
+            if [ -n "$theirs" ] && [ "$theirs" = "$id" ]; then same=yes; break; fi
+          done
+          test "$same" = yes
+
+          # it keeps following: ten more blocks within a minute and a half (a block every 3 seconds)
+          first=$(rpc "$node" database_api.get_dynamic_global_properties '{}' | jq -r .result.head_block_number)
+          sleep 60
+          last=$(rpc "$node" database_api.get_dynamic_global_properties '{}' | jq -r .result.head_block_number)
+          echo "blocks $first to $last in a minute"
+          test $((last - first)) -ge 10
+          test "$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")" = 0
+          echo "Node $want: block $num is $id, as on the public node; $((last - first)) blocks in the next minute." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The node's log
+        if: always()
+        run: docker compose logs --no-color --tail=120 pixagram 2>&1 | cut -c1-400
