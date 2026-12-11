@@ -1,12 +1,21 @@
-# Starts the node of this setup the way a witness operator does and checks it against the chain:
+# Tries the node of this setup against the chain, the way a witness operator runs it.
 #
+# The job "node" starts from nothing:
 #   - the image the compose file pins is pulled and started with the repository's config.ini;
 #   - the node syncs the whole chain from the seed node, validating every block;
 #   - it then reports the version the compose file pins, holds the same block as the public node at
 #     the same height, and keeps following the head.
 #
+# The job "upgrade" does what a witness does at a release. It starts the setup of the branch a pull
+# request targets and lets it sync, then applies the pull request the way the README's upgrade
+# sections do (down, pull, one replay, up) and checks the node again. It shows that the release's
+# image opens and replays the data of the one before it, and that a renamed service is taken over.
+#
 # No witness account and no key are set, so the node validates and does not produce. The price feed
 # is not started: it needs an account's active key.
+#
+# The steps are in .github/scripts/node-check.sh. They read the node's service, container and image
+# from the compose file, so the jobs do not depend on what those are called.
 name: Node check
 
 on:
@@ -15,6 +24,7 @@ on:
       - docker-compose.yml
       - pixagram/**
       - .github/workflows/node-check.yml
+      - .github/scripts/node-check.sh
   workflow_dispatch:
 
 concurrency:
@@ -36,76 +46,64 @@ jobs:
       - name: Check out the setup
         uses: actions/checkout@v4
 
-      # The node is the service that opens the P2P port; its name, its container and its image are read
-      # from the compose file, so the job does not depend on what they are called.
       - name: Start the node
-        run: |
-          docker compose config --format json > compose.json
-          service=$(jq -r '.services | to_entries[] | select(any(.value.ports[]?; .target == 2001)) | .key' compose.json)
-          container=$(jq -r --arg s "$service" '.services[$s].container_name' compose.json)
-          image=$(jq -r --arg s "$service" '.services[$s].image' compose.json)
-          echo "service $service, container $container, image $image"
-          test -n "$service" && test "$container" != null
-          { echo "SERVICE=$service"; echo "CONTAINER=$container"; echo "NODE_IMAGE=$image"; } >> "$GITHUB_ENV"
-          docker compose pull "$service"
-          docker compose up -d "$service"
-          docker compose ps
+        run: bash .github/scripts/node-check.sh start
 
       - name: Wait until it follows the head of the chain
-        run: |
-          rpc() { curl -s -m 20 -X POST "$1" -H 'Content-Type: application/json' \
-                    -d "{\"jsonrpc\":\"2.0\",\"method\":\"$2\",\"params\":$3,\"id\":1}"; }
-          head_of() { rpc "$1" condenser_api.get_dynamic_global_properties '[]' | jq -r '.result.head_block_number // 0' 2>/dev/null || echo 0; }
-          started=$(date +%s)
-          synced=no
-          for _ in $(seq 1 480); do                      # two hours at most
-            restarts=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
-            if [ "$restarts" != 0 ]; then echo "The node stopped and was restarted $restarts time(s)."; exit 1; fi
-            ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
-            mine=$(head_of "http://$ip:7777"); mine=${mine:-0}
-            theirs=$(head_of "$PUBLIC_NODE"); theirs=${theirs:-0}
-            echo "$(date -u +%T)  node $mine  chain $theirs"
-            if [ "$theirs" -gt 0 ] && [ "$mine" -ge $((theirs - 3)) ]; then synced=yes; break; fi
-            sleep 15
-          done
-          [ "$synced" = yes ] || { echo "The node did not catch up."; exit 1; }
-          echo "Caught up in $(( ($(date +%s) - started) / 60 )) minutes." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash .github/scripts/node-check.sh wait
 
       - name: Check the version, the chain and that it keeps following
-        run: |
-          rpc() { curl -s -m 20 -X POST "$1" -H 'Content-Type: application/json' \
-                    -d "{\"jsonrpc\":\"2.0\",\"method\":\"$2\",\"params\":$3,\"id\":1}"; }
-          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
-          node="http://$ip:7777"
-
-          # the version the compose file pins, a mainnet build: the tag of the node's image
-          image=$NODE_IMAGE
-          want=${image##*:}
-          rpc "$node" database_api.get_version '{}' | tee version.json; echo
-          test "$(jq -r .result.blockchain_version version.json)" = "$want"
-          test "$(jq -r .result.node_type version.json)" = mainnet
-
-          # the same block as the public node at the same height
-          same=no
-          for _ in $(seq 1 10); do
-            rpc "$node" database_api.get_dynamic_global_properties '{}' > mine.json
-            num=$(jq -r .result.head_block_number mine.json); id=$(jq -r .result.head_block_id mine.json)
-            sleep 6                                        # let the public node have that block for sure
-            theirs=$(rpc "$PUBLIC_NODE" block_api.get_block "{\"block_num\":$num}" | jq -r '.result.block.block_id // empty')
-            echo "block $num: node $id, public node ${theirs:-none}"
-            if [ -n "$theirs" ] && [ "$theirs" = "$id" ]; then same=yes; break; fi
-          done
-          test "$same" = yes
-
-          # it keeps following: ten more blocks within a minute and a half (a block every 3 seconds)
-          first=$(rpc "$node" database_api.get_dynamic_global_properties '{}' | jq -r .result.head_block_number)
-          sleep 60
-          last=$(rpc "$node" database_api.get_dynamic_global_properties '{}' | jq -r .result.head_block_number)
-          echo "blocks $first to $last in a minute"
-          test $((last - first)) -ge 10
-          test "$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")" = 0
-          echo "$image: block $num is $id, as on the public node; $((last - first)) blocks in the next minute." >> "$GITHUB_STEP_SUMMARY"
+        run: bash .github/scripts/node-check.sh verify
 
       - name: The node's log
         if: always()
-        run: docker compose logs --no-color --tail=120 "$SERVICE" 2>&1 | cut -c1-400
+        run: bash .github/scripts/node-check.sh logs
+
+  upgrade:
+    name: A running node is upgraded as the README says
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - name: Check out the pull request, with the branch it targets
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      # The steps come from the pull request; the setup they first start is the target branch's.
+      - name: Start the setup of the target branch
+        run: |
+          cp .github/scripts/node-check.sh "$RUNNER_TEMP/node-check.sh"
+          git checkout -q "origin/$BASE_REF"
+          bash "$RUNNER_TEMP/node-check.sh" start
+
+      - name: Wait until it follows the head of the chain
+        run: bash "$RUNNER_TEMP/node-check.sh" wait
+
+      - name: Upgrade it to the pull request
+        run: |
+          bash "$RUNNER_TEMP/node-check.sh" describe | tee before.txt
+          old=$(sed -n 's/^service .*, container \([^,]*\), image .*$/\1/p' before.txt)
+          git checkout -q "$HEAD_SHA"                      # the operator's `git pull`
+          bash "$RUNNER_TEMP/node-check.sh" describe | tee after.txt
+          new=$(sed -n 's/^service .*, container \([^,]*\), image .*$/\1/p' after.txt)
+          bash "$RUNNER_TEMP/node-check.sh" upgrade
+          if [ "$old" != "$new" ] && docker inspect "$old" > /dev/null 2>&1; then
+            echo "The container of the old setup, $old, is still there."; exit 1
+          fi
+          echo "From: $(cat before.txt)" >> "$GITHUB_STEP_SUMMARY"
+          echo "To: $(cat after.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until it follows the head of the chain again
+        run: bash "$RUNNER_TEMP/node-check.sh" wait
+
+      - name: Check the version, the chain and that it keeps following
+        run: bash "$RUNNER_TEMP/node-check.sh" verify
+
+      - name: The node's log
+        if: always()
+        run: bash "$RUNNER_TEMP/node-check.sh" logs
