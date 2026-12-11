@@ -26,7 +26,6 @@ permissions:
 
 env:
   PUBLIC_NODE: https://api.pixagram.com
-  CONTAINER: witness_pixagram_container
 
 jobs:
   node:
@@ -37,11 +36,19 @@ jobs:
       - name: Check out the setup
         uses: actions/checkout@v4
 
+      # The node is the service that opens the P2P port; its name, its container and its image are read
+      # from the compose file, so the job does not depend on what they are called.
       - name: Start the node
         run: |
-          echo "The node's image: $(docker compose config --format json | jq -r '.services.pixagram.image')"
-          docker compose pull pixagram
-          docker compose up -d pixagram
+          docker compose config --format json > compose.json
+          service=$(jq -r '.services | to_entries[] | select(any(.value.ports[]?; .target == 2001)) | .key' compose.json)
+          container=$(jq -r --arg s "$service" '.services[$s].container_name' compose.json)
+          image=$(jq -r --arg s "$service" '.services[$s].image' compose.json)
+          echo "service $service, container $container, image $image"
+          test -n "$service" && test "$container" != null
+          { echo "SERVICE=$service"; echo "CONTAINER=$container"; echo "NODE_IMAGE=$image"; } >> "$GITHUB_ENV"
+          docker compose pull "$service"
+          docker compose up -d "$service"
           docker compose ps
 
       - name: Wait until it follows the head of the chain
@@ -71,9 +78,8 @@ jobs:
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
           node="http://$ip:7777"
 
-          # the version the compose file pins, a mainnet build: the tag of the image of the service
-          # `pixagram`, whatever the image is called on Docker Hub
-          image=$(docker compose config --format json | jq -r '.services.pixagram.image')
+          # the version the compose file pins, a mainnet build: the tag of the node's image
+          image=$NODE_IMAGE
           want=${image##*:}
           rpc "$node" database_api.get_version '{}' | tee version.json; echo
           test "$(jq -r .result.blockchain_version version.json)" = "$want"
@@ -102,4 +108,4 @@ jobs:
 
       - name: The node's log
         if: always()
-        run: docker compose logs --no-color --tail=120 pixagram 2>&1 | cut -c1-400
+        run: docker compose logs --no-color --tail=120 "$SERVICE" 2>&1 | cut -c1-400
