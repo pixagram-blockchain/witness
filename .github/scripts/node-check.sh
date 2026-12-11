@@ -93,12 +93,13 @@ cmd_verify() {
 }
 
 # The upgrade of the README: the compose file of the current checkout replaces the one the running
-# containers were started from. `down --remove-orphans` also stops a node whose service was renamed.
+# containers were started from. The image is pulled while the old node still runs, so that a pull
+# that fails leaves it running. `down --remove-orphans` also stops a node whose service was renamed.
 cmd_upgrade() {
   describe
   echo "upgrading to service $SERVICE, container $CONTAINER, image $NODE_IMAGE"
-  docker compose down --remove-orphans
   docker compose pull "$SERVICE"
+  docker compose down --remove-orphans
   HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run -T --rm --no-deps "$SERVICE" 2>&1 | tail -n 25
   docker compose up -d "$SERVICE"
   docker compose ps -a
