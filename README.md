@@ -261,7 +261,7 @@ producing when scheduled.
 
 | Path | Purpose |
 |---|---|
-| `docker-compose.yml` | `pixagram` (hived, `pixarex/pixagram:1.31.1`) |
+| `docker-compose.yml` | `pixagram` (hived, `pixarex/pixacore:1.31.1`) |
 | `pixagram/config.ini` | hived config — witness plus the two APIs the feed needs |
 | `.env` | `WITNESS_ACCOUNT` and `WITNESS_WIF` for the feed (git-ignored) |
 | `pixagram/` | mounted as the datadir; holds `blockchain/`, `p2p/` after first run |
@@ -310,14 +310,16 @@ version.
 1.31.1 is 1.31.0 with a build fix: 1.31.0 has no Docker image, because its image did not
 build. Both vote for the same hardfork.
 
-From this release the node's image is `pixarex/pixagram`, the Docker Hub account the price
-feed's image is already under. The images up to 1.30.1 were published as `pixadock/pixagram`.
-The `git pull` below brings the new name with the new tag; nothing else changes for you.
+From this release the node's image is `pixarex/pixacore`: it is named after its repository,
+[pixagram-blockchain/pixacore](https://github.com/pixagram-blockchain/pixacore), and it is under
+`pixarex` on Docker Hub, as the price feed's image already is. The images up to 1.30.1 were
+published as `pixadock/pixagram`. The `git pull` below brings the new name with the new tag. The
+service is still called `pixagram`, so the commands do not change.
 
 The upgrade is the usual pull and one-off replay:
 
 ```bash
-git pull                                   # picks up pixarex/pixagram:1.31.1 in docker-compose.yml
+git pull                                   # picks up pixarex/pixacore:1.31.1 in docker-compose.yml
 docker compose pull pixagram
 docker compose stop pixagram
 HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
