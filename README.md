@@ -261,7 +261,7 @@ producing when scheduled.
 
 | Path | Purpose |
 |---|---|
-| `docker-compose.yml` | `pixagram` (hived, `pixadock/pixagram:1.30.1`) |
+| `docker-compose.yml` | `pixagram` (hived, `pixadock/pixagram:1.31.1`) |
 | `pixagram/config.ini` | hived config — witness plus the two APIs the feed needs |
 | `.env` | `WITNESS_ACCOUNT` and `WITNESS_WIF` for the feed (git-ignored) |
 | `pixagram/` | mounted as the datadir; holds `blockchain/`, `p2p/` after first run |
@@ -295,6 +295,44 @@ HIVED_EXTRA_ARGS=--replay-blockchain docker compose up -d pixagram
 # once it logs "entering live mode":
 docker compose up -d
 ```
+
+## Upgrading to 1.31.1 (hardfork 31)
+
+Hardfork 31 is set for **2026-12-21 12:00:00 UTC**. It brings the native NFTs, the new voting
+bar and the new author reward curve. It applies at the first block after that time at which
+17 of the 21 scheduled witnesses run 1.31: if fewer have upgraded by then, the chain keeps the
+old rules until the seventeenth does.
+
+Upgrade before that time. Once the hardfork applies, a node still on 1.30.1 does not know it
+and stops following the chain, and the network rejects blocks signed by a witness on an older
+version.
+
+1.31.1 is 1.31.0 with a build fix: 1.31.0 has no Docker image, because its image did not
+build. Both vote for the same hardfork.
+
+The upgrade is the usual pull and one-off replay:
+
+```bash
+git pull                                   # picks up the 1.31.1 tag in docker-compose.yml
+docker compose pull pixagram
+docker compose stop pixagram
+HIVED_EXTRA_ARGS="--force-replay --exit-before-sync" docker compose run --rm --no-deps pixagram
+docker compose up -d pixagram
+```
+
+The replay takes about a minute on two cores (2.8 million blocks in December 2026).
+`config.ini`, `.env` and `block_log` are untouched.
+
+After your next block, check what your witness reports:
+
+```bash
+curl -s -X POST https://api.pixagram.com -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"condenser_api.get_witness_by_account","params":["your-account"],"id":1}' \
+  | grep -oE '"(running_version|hardfork_version_vote|hardfork_time_vote)":"[^"]*"'
+```
+
+It has to say `"running_version":"1.31.1"`, `"hardfork_version_vote":"1.31.0"` and
+`"hardfork_time_vote":"2026-12-21T12:00:00"`.
 
 ## Upgrading to 1.30.1
 
