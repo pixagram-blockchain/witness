@@ -39,7 +39,7 @@ jobs:
 
       - name: Start the node
         run: |
-          grep -n 'image: pixadock/pixagram' docker-compose.yml
+          grep -n 'image: [^/]*/pixagram:' docker-compose.yml
           docker compose pull pixagram
           docker compose up -d pixagram
           docker compose ps
@@ -71,8 +71,8 @@ jobs:
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
           node="http://$ip:7777"
 
-          # the version the compose file pins, a mainnet build
-          want=$(sed -n 's|^ *image: pixadock/pixagram:\(.*\)$|\1|p' docker-compose.yml)
+          # the version the compose file pins (whichever Docker Hub account it names), a mainnet build
+          want=$(sed -n 's|^ *image: [^/]*/pixagram:\(.*\)$|\1|p' docker-compose.yml)
           rpc "$node" database_api.get_version '{}' | tee version.json; echo
           test "$(jq -r .result.blockchain_version version.json)" = "$want"
           test "$(jq -r .result.node_type version.json)" = mainnet
