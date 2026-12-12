@@ -1,0 +1,110 @@
+# Tries the node of this setup against the chain, the way a witness operator runs it.
+#
+# The job "node" starts from nothing:
+#   - the image the compose file pins is pulled and started with the repository's config.ini;
+#   - the node syncs the whole chain from the seed node, validating every block;
+#   - it then reports the version the compose file pins, holds the same block as the public node at
+#     the same height, and keeps following the head.
+#
+# The job "upgrade" does what a witness does at a release. It starts the setup of the branch a pull
+# request targets and lets it sync, then applies the pull request the way the README's upgrade
+# sections do (down, pull, one replay, up) and checks the node again. It shows that the release's
+# image opens and replays the data of the one before it, and that a renamed service is taken over.
+#
+# No witness account and no key are set, so the node validates and does not produce. The price feed
+# is not started: it needs an account's active key.
+#
+# The steps are in .github/scripts/node-check.sh. They read the node's service, container and image
+# from the compose file, so the jobs do not depend on what those are called.
+name: Node check
+
+on:
+  pull_request:
+    paths:
+      - docker-compose.yml
+      - pixagram/**
+      - .github/workflows/node-check.yml
+      - .github/scripts/node-check.sh
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_NODE: https://api.pixagram.com
+
+jobs:
+  node:
+    name: The node syncs and follows the chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out the setup
+        uses: actions/checkout@v4
+
+      - name: Start the node
+        run: bash .github/scripts/node-check.sh start
+
+      - name: Wait until it follows the head of the chain
+        run: bash .github/scripts/node-check.sh wait
+
+      - name: Check the version, the chain and that it keeps following
+        run: bash .github/scripts/node-check.sh verify
+
+      - name: The node's log
+        if: always()
+        run: bash .github/scripts/node-check.sh logs
+
+  upgrade:
+    name: A running node is upgraded as the README says
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - name: Check out the pull request, with the branch it targets
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      # The steps come from the pull request; the setup they first start is the target branch's.
+      - name: Start the setup of the target branch
+        run: |
+          cp .github/scripts/node-check.sh "$RUNNER_TEMP/node-check.sh"
+          git checkout -q "origin/$BASE_REF"
+          bash "$RUNNER_TEMP/node-check.sh" start
+
+      - name: Wait until it follows the head of the chain
+        run: bash "$RUNNER_TEMP/node-check.sh" wait
+
+      - name: Upgrade it to the pull request
+        run: |
+          set -o pipefail
+          bash "$RUNNER_TEMP/node-check.sh" describe | tee before.txt
+          old=$(sed -n 's/^service .*, container \([^,]*\), image .*$/\1/p' before.txt)
+          git checkout -q "$HEAD_SHA"                      # the operator's `git pull`
+          bash "$RUNNER_TEMP/node-check.sh" describe | tee after.txt
+          new=$(sed -n 's/^service .*, container \([^,]*\), image .*$/\1/p' after.txt)
+          bash "$RUNNER_TEMP/node-check.sh" upgrade
+          if [ "$old" != "$new" ] && docker inspect "$old" > /dev/null 2>&1; then
+            echo "The container of the old setup, $old, is still there."; exit 1
+          fi
+          echo "From: $(cat before.txt)" >> "$GITHUB_STEP_SUMMARY"
+          echo "To: $(cat after.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait until it follows the head of the chain again
+        run: bash "$RUNNER_TEMP/node-check.sh" wait
+
+      - name: Check the version, the chain and that it keeps following
+        run: bash "$RUNNER_TEMP/node-check.sh" verify
+
+      - name: The node's log
+        if: always()
+        run: bash "$RUNNER_TEMP/node-check.sh" logs
